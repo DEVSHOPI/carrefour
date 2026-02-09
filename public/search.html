@@ -2,10 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Dubai Grocery Search</title>
+    <title>Carrefour Product Search (Dubai)</title>
   </head>
   <body>
-    <h1>Product search</h1>
+    <h1>Carrefour Product Search</h1>
 
     <div>
       <label>
@@ -16,8 +16,8 @@
 
     <div>
       <label>
-        Zone
-        <select id="zone"></select>
+        Zone (optional text)
+        <input id="zone" type="text" placeholder="Dubai Marina" />
       </label>
     </div>
 
@@ -30,22 +30,6 @@
     <ul id="results"></ul>
 
     <script>
-      async function loadZones() {
-        try {
-          const res = await fetch('/api/zones');
-          const data = await res.json();
-          const select = document.getElementById('zone');
-          data.zones.forEach((z) => {
-            const opt = document.createElement('option');
-            opt.value = z;
-            opt.textContent = z;
-            select.appendChild(opt);
-          });
-        } catch (e) {
-          console.error('Failed to load zones', e);
-        }
-      }
-
       function minutesAgo(isoString) {
         if (!isoString) return '';
         const ts = new Date(isoString).getTime();
@@ -57,7 +41,7 @@
 
       async function performSearch() {
         const keyword = document.getElementById('keyword').value.trim();
-        const zone = document.getElementById('zone').value;
+        const zone = document.getElementById('zone').value.trim();
         const statusEl = document.getElementById('status');
         const resultsEl = document.getElementById('results');
 
@@ -65,16 +49,14 @@
           statusEl.textContent = 'Please enter a product keyword.';
           return;
         }
-        if (!zone) {
-          statusEl.textContent = 'Please select a zone.';
-          return;
-        }
 
         statusEl.textContent = 'Searching...';
         resultsEl.innerHTML = '';
 
         try {
-          const params = new URLSearchParams({ q: keyword, zone });
+          const params = new URLSearchParams({ q: keyword });
+          if (zone) params.set('zone', zone);
+
           const res = await fetch(`/api/search?${params.toString()}`);
           const data = await res.json();
 
@@ -100,8 +82,7 @@
             li.appendChild(title);
 
             const meta = document.createElement('div');
-            const storeName = p.store === 'carrefour' ? 'Carrefour UAE' : 'Al Maya';
-            meta.textContent = `${storeName} - ${p.price} ${p.currency || 'AED'}`;
+            meta.textContent = `Carrefour - ${p.price} ${p.currency || 'AED'}`;
             li.appendChild(meta);
 
             if (p.promo) {
@@ -137,8 +118,7 @@
           performSearch();
         }
       });
-
-      loadZones();
     </script>
   </body>
 </html>
+
