@@ -10,6 +10,10 @@ const { getZones, getStoreIdentifiersForZone } = require('./zones/zones');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Nécessaire derrière un proxy (Render, etc.) pour que express-rate-limit
+// puisse utiliser correctement l'en-tête X-Forwarded-For.
+app.set('trust proxy', 1);
+
 // Middleware JSON (au cas où on étende plus tard)
 app.use(express.json());
 

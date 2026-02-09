@@ -1,5 +1,4 @@
 const axios = require('axios');
-const cheerio = require('cheerio');
 
 // Normalisation vers le format produit commun
 function normalizeCarrefourProduct(raw) {
@@ -24,122 +23,106 @@ function normalizeCarrefourProduct(raw) {
 }
 
 async function search(keyword, zone, page, storeIdentifiers) {
-  // Recherche "live" en scrappant la page de résultats Carrefour UAE.
-  // ATTENTION : ce scraping repose sur la structure actuelle du site et
-  // peut casser si le HTML change. À valider / ajuster avec les sélecteurs
-  // exacts après inspection dans le navigateur.
+  // Implémentation en s’appuyant sur Firecrawl, comme dans ton ancien projet.
+  // On laisse Firecrawl gérer le scraping et on ne parle plus directement
+  // au site Carrefour depuis ce serveur (ce qui contourne tes problèmes réseau DNS/HTTP2).
 
+  const apiKey = process.env.FIRECRAWL_API_KEY;
+  if (!apiKey) {
+    console.error('FIRECRAWL_API_KEY manquant pour CarrefourConnector');
+    throw new Error('CARREFOUR_UNAVAILABLE');
+  }
+
+  const cleanKeyword = (keyword || '').trim().toLowerCase();
   const pageNumber = Number(page) || 1;
 
   try {
-    const baseUrl =
+    const searchUrl =
       process.env.CARREFOUR_SEARCH_URL ||
-      'https://www.carrefouruae.com/mafuae/en/search';
+      // Même URL que dans ton ancien projet Supabase/Firecrawl:
+      // https://www.carrefouruae.com/mafuae/en/search?keyword=<k>
+      `https://www.carrefouruae.com/mafuae/en/search?keyword=${encodeURIComponent(
+        cleanKeyword
+      )}`;
 
-    const response = await axios.get(baseUrl, {
-      params: {
-        q: keyword,
-        page: pageNumber
-        // TODO: si l'API supporte un identifiant de magasin/entrepôt :
-        // storeId: storeIdentifiers?.carrefour
+    const extractPrompt = `Extract ALL visible product listings from this Carrefour UAE grocery store search results page for "${cleanKeyword}". For each product, get the full name (including brand and size/weight), the price in AED, the image URL, the link to the product page, and any promotion or discount text. Return an array of products.`;
+
+    const extractSchema = {
+      type: 'object',
+      properties: {
+        products: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              brand: { type: 'string' },
+              price: { type: 'number' },
+              original_price: { type: 'number' },
+              image_url: { type: 'string' },
+              product_url: { type: 'string' },
+              promotion: { type: 'string' },
+              in_stock: { type: 'boolean' },
+              size: { type: 'string' }
+            },
+            required: ['name', 'price']
+          }
+        }
       },
-      timeout: 10000,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (compatible; DubaiGrocerySearchBot/1.0; +https://example.com)'
+      required: ['products']
+    };
+
+    const response = await axios.post(
+      'https://api.firecrawl.dev/v1/scrape',
+      {
+        url: searchUrl,
+        formats: ['extract'],
+        extract: {
+          schema: extractSchema,
+          prompt: extractPrompt
+        },
+        waitFor: 5000
+      },
+      {
+        timeout: 30000,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        }
       }
-    });
+    );
 
-    const html = response.data;
-    const $ = cheerio.load(html);
+    const data = response.data;
+    const extracted = data?.data?.extract || data?.extract;
+    const rawProducts = Array.isArray(extracted?.products)
+      ? extracted.products
+      : [];
 
-    const products = [];
+    const nowIso = new Date().toISOString();
 
-    // Heuristique : beaucoup de sites e‑commerce utilisent des cartes produits
-    // avec des classes du type ".product-card", ".product-item", etc.
-    // On essaie plusieurs sélecteurs possibles, que tu pourras affiner.
-    const productSelectors = [
-      '.product-grid .product-item',
-      '.product-list .product-item',
-      '.product-card',
-      '[data-product-id]'
-    ];
-
-    let items = [];
-    for (const sel of productSelectors) {
-      items = $(sel).toArray();
-      if (items.length > 0) break;
-    }
-
-    for (const el of items) {
-      const node = $(el);
-
-      const title =
-        node.find('.product-title, .product-item-name, .title').first().text().trim() ||
-        node.attr('data-name') ||
-        '';
-
-      const brand =
-        node.find('.product-brand, .brand').first().text().trim() || undefined;
-
-      const priceText =
-        node
-          .find('.price, .product-price, [data-price]')
-          .first()
-          .text()
-          .replace(/[^\d.,]/g, '') || node.attr('data-price');
-
-      let price = 0;
-      if (priceText) {
-        const normalized = priceText.replace(',', '.');
-        const parsed = parseFloat(normalized);
-        if (!isNaN(parsed)) price = parsed;
-      }
-
-      const image =
-        node.find('img').attr('data-src') ||
-        node.find('img').attr('src') ||
-        undefined;
-
-      const promo =
-        node.find('.badge-promo, .promo, .discount').first().text().trim() ||
-        undefined;
-
-      const urlPath =
-        node.find('a').attr('href') ||
-        node.attr('data-url') ||
-        '';
-
-      const url =
-        urlPath && !urlPath.startsWith('http')
-          ? `https://www.carrefouruae.com${urlPath}`
-          : urlPath || undefined;
-
-      const id =
-        node.attr('data-product-id') ||
-        node.attr('data-sku') ||
-        (url && url.split('/').filter(Boolean).pop()) ||
-        title;
-
-      const normalized = normalizeCarrefourProduct({
-        id,
-        name: title,
-        brand,
-        price,
-        image_url: image,
-        promo_text: promo,
-        available: true,
-        url
-      });
-
-      if (normalized.title && normalized.price >= 0) {
-        products.push(normalized);
-      }
-    }
+    const products = rawProducts
+      .filter((p) => p && typeof p.name === 'string' && p.price > 0)
+      .map((p, index) =>
+        normalizeCarrefourProduct({
+          id: `carrefour-${Date.now()}-${pageNumber}-${index}`,
+          name: p.name,
+          brand: p.brand,
+          price: p.price,
+          image_url: p.image_url,
+          promo_text:
+            p.promotion ||
+            (p.original_price && p.original_price > p.price
+              ? `Was ${p.original_price} AED`
+              : undefined),
+          available: p.in_stock !== false,
+          url: p.product_url || searchUrl,
+          lastUpdated: nowIso
+        })
+      );
 
     return products;
   } catch (error) {
-    console.error('CarrefourConnector search error', {
+    console.error('CarrefourConnector search error (Firecrawl)', {
       message: error.message,
       zone,
       page: pageNumber
