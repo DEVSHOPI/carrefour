@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Dubai Grocery Search</title>
+  </head>
+  <body>
+    <h1>Product search</h1>
+
+    <div>
+      <label>
+        Search for a product
+        <input id="keyword" type="text" placeholder="e.g. milk" />
+      </label>
+    </div>
+
+    <div>
+      <label>
+        Zone
+        <select id="zone"></select>
+      </label>
+    </div>
+
+    <div>
+      <button id="searchBtn">Search</button>
+    </div>
+
+    <div id="status"></div>
+
+    <ul id="results"></ul>
+
+    <script>
+      async function loadZones() {
+        try {
+          const res = await fetch('/api/zones');
+          const data = await res.json();
+          const select = document.getElementById('zone');
+          data.zones.forEach((z) => {
+            const opt = document.createElement('option');
+            opt.value = z;
+            opt.textContent = z;
+            select.appendChild(opt);
+          });
+        } catch (e) {
+          console.error('Failed to load zones', e);
+        }
+      }
+
+      function minutesAgo(isoString) {
+        if (!isoString) return '';
+        const ts = new Date(isoString).getTime();
+        const now = Date.now();
+        const diffMin = Math.round((now - ts) / 60000);
+        if (isNaN(diffMin)) return '';
+        return diffMin <= 0 ? 'Updated just now' : `Updated ${diffMin} min ago`;
+      }
+
+      async function performSearch() {
+        const keyword = document.getElementById('keyword').value.trim();
+        const zone = document.getElementById('zone').value;
+        const statusEl = document.getElementById('status');
+        const resultsEl = document.getElementById('results');
+
+        if (!keyword) {
+          statusEl.textContent = 'Please enter a product keyword.';
+          return;
+        }
+        if (!zone) {
+          statusEl.textContent = 'Please select a zone.';
+          return;
+        }
+
+        statusEl.textContent = 'Searching...';
+        resultsEl.innerHTML = '';
+
+        try {
+          const params = new URLSearchParams({ q: keyword, zone });
+          const res = await fetch(`/api/search?${params.toString()}`);
+          const data = await res.json();
+
+          if (!res.ok) {
+            statusEl.textContent = data.error || 'Search failed.';
+            return;
+          }
+
+          const products = data.products || [];
+
+          if (products.length === 0) {
+            statusEl.textContent = 'No results.';
+            return;
+          }
+
+          statusEl.textContent = '';
+
+          products.forEach((p) => {
+            const li = document.createElement('li');
+
+            const title = document.createElement('div');
+            title.textContent = p.title || '(no title)';
+            li.appendChild(title);
+
+            const meta = document.createElement('div');
+            const storeName = p.store === 'carrefour' ? 'Carrefour UAE' : 'Al Maya';
+            meta.textContent = `${storeName} - ${p.price} ${p.currency || 'AED'}`;
+            li.appendChild(meta);
+
+            if (p.promo) {
+              const promo = document.createElement('div');
+              promo.textContent = `Promo: ${p.promo}`;
+              li.appendChild(promo);
+            }
+
+            const updated = document.createElement('div');
+            updated.textContent = minutesAgo(p.lastUpdated);
+            li.appendChild(updated);
+
+            if (p.url) {
+              const link = document.createElement('a');
+              link.href = p.url;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              link.textContent = 'View product';
+              li.appendChild(link);
+            }
+
+            resultsEl.appendChild(li);
+          });
+        } catch (e) {
+          console.error(e);
+          statusEl.textContent = 'Search failed.';
+        }
+      }
+
+      document.getElementById('searchBtn').addEventListener('click', performSearch);
+      document.getElementById('keyword').addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+          performSearch();
+        }
+      });
+
+      loadZones();
+    </script>
+  </body>
+</html>
